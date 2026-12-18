@@ -30,6 +30,7 @@ interface PromptWorkbenchProps {
   lang: UILang;
   result: PromptAnalysisResult | null;
   analysisError: string | null;
+  analysisProgress?: string | null;
   editableEn: string;
   editableZh: string;
   isAnalyzing: boolean;
@@ -104,6 +105,7 @@ export function PromptWorkbench({
   lang,
   result,
   analysisError,
+  analysisProgress,
   editableEn,
   editableZh,
   isAnalyzing,
@@ -136,7 +138,9 @@ export function PromptWorkbench({
         <div className="relative mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10">
           <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
         </div>
-        <h3 className="text-base font-semibold text-white">{t.analyzingBtn}</h3>
+        <h3 className="text-base font-semibold text-white">
+          {analysisProgress || t.analyzingBtn}
+        </h3>
         <p className="mt-2 max-w-md text-xs leading-relaxed text-zinc-400">
           {lang === "zh"
             ? "正在深度解析画面主体、镜头透视、光影层次、艺术风格与色彩构成，并生成地道的中英双语提示词..."

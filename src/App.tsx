@@ -14,6 +14,10 @@ import { PromptWorkbench } from "./components/PromptWorkbench.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { UI_TEXT, type UILang } from "./i18n/ui.js";
 import {
+  analyzeWithCloudInBrowser,
+  refineWithCloudInBrowser,
+} from "./utils/browser-cloud.js";
+import {
   analyzeImageInBrowser,
   refinePromptsInBrowser,
 } from "./utils/browser-vision.js";
@@ -95,7 +99,7 @@ export function App() {
       "gemini-3.1-flash-lite",
     ],
     detectedProxy: null,
-    supportsServerLocalAI: true,
+    supportsServerLocalAI: false,
     localModelStatus: "idle",
     localModelCached: false,
   });
@@ -110,6 +114,8 @@ export function App() {
 
   const [result, setResult] = useState<PromptAnalysisResult | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisProgress, setAnalysisProgress] = useState<string | null>(null);
+  const [hasBackendApi, setHasBackendApi] = useState<boolean>(false);
   const [editableEn, setEditableEn] = useState("");
   const [editableZh, setEditableZh] = useState("");
 
@@ -136,10 +142,17 @@ export function App() {
     fetch("/api/health")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: HealthResponse | null) => {
-        if (data?.ok) setHealth(data);
+        if (data?.ok) {
+          setHealth(data);
+          setHasBackendApi(true);
+        } else {
+          setHasBackendApi(false);
+          setHealth((prev) => ({ ...prev, supportsServerLocalAI: false }));
+        }
       })
       .catch(() => {
-        // Keep defaults if offline
+        setHasBackendApi(false);
+        setHealth((prev) => ({ ...prev, supportsServerLocalAI: false }));
       });
   }, []);
 
@@ -172,6 +185,7 @@ export function App() {
     ) => {
       setIsAnalyzing(true);
       setAnalysisError(null);
+      setAnalysisProgress(null);
       try {
         let analysis: PromptAnalysisResult;
 
@@ -182,7 +196,17 @@ export function App() {
             detailLevel: overrideDetail ?? detailLevel,
             aspectRatio: targetImage.aspectRatio,
             customFocus: customFocus.trim() || undefined,
-            onProgress: (status) => showToast("info", status),
+            onProgress: (status) => setAnalysisProgress(status),
+          });
+        } else if (!hasBackendApi) {
+          analysis = await analyzeWithCloudInBrowser({
+            imageBase64: targetImage.base64,
+            mimeType: targetImage.mimeType,
+            style: overrideStyle ?? style,
+            detailLevel: overrideDetail ?? detailLevel,
+            aspectRatioHint: targetImage.aspectRatio,
+            customFocus: customFocus.trim() || undefined,
+            providerConfig,
           });
         } else {
           const res = await fetch("/api/analyze", {
@@ -232,11 +256,14 @@ export function App() {
         showToast("error", msg);
       } finally {
         setIsAnalyzing(false);
+        setAnalysisProgress(null);
       }
     },
     [
       customFocus,
       detailLevel,
+      hasBackendApi,
+      health.supportsServerLocalAI,
       history,
       persistHistory,
       providerConfig,
@@ -302,16 +329,26 @@ export function App() {
     setIsLoadingUrl(true);
     setAnalysisError(null);
     try {
-      const res = await fetch("/api/fetch-image", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ imageUrl: url }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        throw new Error(payload?.error || "图片链接加载失败");
+      let processed: ProcessedImage;
+      if (hasBackendApi) {
+        const res = await fetch("/api/fetch-image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageUrl: url }),
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          throw new Error(payload?.error || "图片链接加载失败");
+        }
+        processed = await processDataUrl(payload.dataUrl, "remote-image");
+      } else {
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`无法加载该图片链接 (${res.status})`);
+        }
+        const blob = await res.blob();
+        processed = await processImageBlob(blob, "remote-image");
       }
-      const processed = await processDataUrl(payload.dataUrl, "remote-image");
       setImage(processed);
       if (hasConfiguredKey) {
         void runAnalysis(processed);
@@ -319,7 +356,12 @@ export function App() {
         setResult(null);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "加载失败";
+      const msg =
+        err instanceof Error
+          ? hasBackendApi
+            ? err.message
+            : "该图片链接禁止跨域访问，请右键复制图片后直接 Ctrl+V 粘贴或上传本地文件"
+          : "加载失败";
       setAnalysisError(msg);
       showToast("error", msg);
     } finally {
@@ -353,6 +395,15 @@ export function App() {
       let refined: { promptZh: string; promptEn: string };
       if (providerConfig.provider === "local" && !health.supportsServerLocalAI) {
         refined = await refinePromptsInBrowser({
+          promptZh: editableZh,
+          promptEn: editableEn,
+          instruction,
+          direction,
+          style,
+          providerConfig,
+        });
+      } else if (!hasBackendApi) {
+        refined = await refineWithCloudInBrowser({
           promptZh: editableZh,
           promptEn: editableEn,
           instruction,
@@ -499,6 +550,7 @@ export function App() {
               lang={lang}
               result={result}
               analysisError={analysisError}
+              analysisProgress={analysisProgress}
               editableEn={editableEn}
               editableZh={editableZh}
               isAnalyzing={isAnalyzing}
