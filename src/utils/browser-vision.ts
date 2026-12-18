@@ -56,19 +56,31 @@ let enZhPromise: Promise<(text: string) => Promise<unknown>> | null = null;
 let zhEnPromise: Promise<(text: string) => Promise<unknown>> | null = null;
 let chosenHost: string | null = null;
 
-async function detectDevice(): Promise<"webgpu" | "wasm"> {
+async function detectDeviceAndFp16(): Promise<{
+  device: "webgpu" | "wasm";
+  supportsFp16: boolean;
+}> {
   try {
     const nav = navigator as Navigator & {
-      gpu?: { requestAdapter: () => Promise<unknown | null> };
+      gpu?: {
+        requestAdapter: () => Promise<{
+          features?: { has: (feat: string) => boolean };
+        } | null>;
+      };
     };
     if (nav.gpu) {
       const adapter = await nav.gpu.requestAdapter();
-      if (adapter) return "webgpu";
+      if (adapter) {
+        const supportsFp16 = Boolean(adapter.features?.has("shader-f16"));
+        if (supportsFp16) {
+          return { device: "webgpu", supportsFp16: true };
+        }
+      }
     }
   } catch {
     // fallback to wasm
   }
-  return "wasm";
+  return { device: "wasm", supportsFp16: false };
 }
 
 async function resolveRemoteHost(
@@ -78,9 +90,7 @@ async function resolveRemoteHost(
     env.remoteHost = chosenHost;
     return chosenHost;
   }
-  const candidates = navigator.language.toLowerCase().startsWith("zh")
-    ? ["https://hf-mirror.com/", "https://huggingface.co/"]
-    : ["https://huggingface.co/", "https://hf-mirror.com/"];
+  const candidates = ["https://huggingface.co/", "https://hf-mirror.com/"];
 
   for (const host of candidates) {
     try {
@@ -88,7 +98,7 @@ async function resolveRemoteHost(
       const timer = window.setTimeout(() => controller.abort(), 5000);
       const res = await fetch(
         `${host}onnx-community/Florence-2-base/resolve/main/config.json`,
-        { method: "HEAD", signal: controller.signal }
+        { method: "GET", signal: controller.signal }
       );
       window.clearTimeout(timer);
       if (res.ok) {
@@ -116,7 +126,7 @@ async function getBrowserFlorence(
         const tf = await loadTransformers();
         tf.env.allowLocalModels = false;
         await resolveRemoteHost(tf.env);
-        const device = await detectDevice();
+        const { device, supportsFp16 } = await detectDeviceAndFp16();
 
         let lastPct = -1;
         const progress_callback = (info: {
@@ -133,24 +143,44 @@ async function getBrowserFlorence(
           }
         };
 
-        const [model, processor] = await Promise.all([
-          tf.Florence2ForConditionalGeneration.from_pretrained(
-            FLORENCE_MODEL_ID,
-            {
-              device,
-              dtype: {
-                embed_tokens: "fp16",
-                vision_encoder: "fp16",
-                encoder_model: "q4",
-                decoder_model_merged: "q4",
-              },
-              progress_callback,
-            }
-          ),
-          tf.AutoProcessor.from_pretrained(FLORENCE_MODEL_ID) as Promise<
-            FlorenceProcessor
-          >,
-        ]);
+        const loadWith = async (targetDevice: "webgpu" | "wasm", useFp16: boolean) =>
+          Promise.all([
+            tf.Florence2ForConditionalGeneration.from_pretrained(
+              FLORENCE_MODEL_ID,
+              {
+                device: targetDevice,
+                dtype: useFp16
+                  ? {
+                      embed_tokens: "fp16",
+                      vision_encoder: "fp16",
+                      encoder_model: "q4",
+                      decoder_model_merged: "q4",
+                    }
+                  : {
+                      embed_tokens: "q8",
+                      vision_encoder: "q8",
+                      encoder_model: "q4",
+                      decoder_model_merged: "q4",
+                    },
+                progress_callback,
+              }
+            ),
+            tf.AutoProcessor.from_pretrained(FLORENCE_MODEL_ID) as Promise<
+              FlorenceProcessor
+            >,
+          ]);
+
+        let model: FlorenceBundle["model"];
+        let processor: FlorenceBundle["processor"];
+        try {
+          [model, processor] = await loadWith(device, supportsFp16);
+        } catch (err) {
+          if (device === "webgpu") {
+            [model, processor] = await loadWith("wasm", false);
+          } else {
+            throw err;
+          }
+        }
 
         return { model, processor, RawImage: tf.RawImage };
       } catch (err) {
