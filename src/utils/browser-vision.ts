@@ -17,7 +17,7 @@ const FLORENCE_MODEL_ID = "onnx-community/Florence-2-base";
 const EN_ZH_MODEL_ID = "Xenova/opus-mt-en-zh";
 const ZH_EN_MODEL_ID = "Xenova/opus-mt-zh-en";
 const TRANSFORMERS_CDN_URL =
-  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.web.js";
+  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/+esm";
 
 type TransformersModule = typeof import("@huggingface/transformers");
 
