@@ -71,6 +71,7 @@ async function createApp() {
       defaultGeminiModel: DEFAULT_GEMINI_MODEL,
       supportedGeminiModels: [...SUPPORTED_GEMINI_MODELS],
       detectedProxy,
+      supportsServerLocalAI: true,
       localModelStatus: localState.status,
       localModelCached: localState.cached,
     };

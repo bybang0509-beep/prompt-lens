@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "server", "shared", "tests"]
+  "include": ["src", "server", "shared", "api", "tests"]
 }

@@ -13,6 +13,10 @@ import { Navbar } from "./components/Navbar.js";
 import { PromptWorkbench } from "./components/PromptWorkbench.js";
 import { SettingsModal } from "./components/SettingsModal.js";
 import { UI_TEXT, type UILang } from "./i18n/ui.js";
+import {
+  analyzeImageInBrowser,
+  refinePromptsInBrowser,
+} from "./utils/browser-vision.js";
 import { copyToClipboard } from "./utils/clipboard.js";
 import {
   processDataUrl,
@@ -91,6 +95,7 @@ export function App() {
       "gemini-3.1-flash-lite",
     ],
     detectedProxy: null,
+    supportsServerLocalAI: true,
     localModelStatus: "idle",
     localModelCached: false,
   });
@@ -168,29 +173,42 @@ export function App() {
       setIsAnalyzing(true);
       setAnalysisError(null);
       try {
-        const res = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            imageBase64: targetImage.base64,
-            mimeType: targetImage.mimeType,
+        let analysis: PromptAnalysisResult;
+
+        if (providerConfig.provider === "local" && !health.supportsServerLocalAI) {
+          analysis = await analyzeImageInBrowser({
+            dataUrl: targetImage.dataUrl,
             style: overrideStyle ?? style,
             detailLevel: overrideDetail ?? detailLevel,
-            aspectRatioHint: targetImage.aspectRatio,
+            aspectRatio: targetImage.aspectRatio,
             customFocus: customFocus.trim() || undefined,
-            providerConfig,
-          }),
-        });
+            onProgress: (status) => showToast("info", status),
+          });
+        } else {
+          const res = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              imageBase64: targetImage.base64,
+              mimeType: targetImage.mimeType,
+              style: overrideStyle ?? style,
+              detailLevel: overrideDetail ?? detailLevel,
+              aspectRatioHint: targetImage.aspectRatio,
+              customFocus: customFocus.trim() || undefined,
+              providerConfig,
+            }),
+          });
 
-        const payload = await res.json();
-        if (!res.ok) {
-          if (payload?.code === "NO_API_KEY") {
-            setSettingsOpen(true);
+          const payload = await res.json();
+          if (!res.ok) {
+            if (payload?.code === "NO_API_KEY") {
+              setSettingsOpen(true);
+            }
+            throw new Error(payload?.error || "AI 识别失败");
           }
-          throw new Error(payload?.error || "AI 识别失败");
+          analysis = payload as PromptAnalysisResult;
         }
 
-        const analysis = payload as PromptAnalysisResult;
         setResult(analysis);
         setAnalysisError(null);
         setEditableEn(analysis.promptEn);
@@ -332,27 +350,40 @@ export function App() {
     if (!editableEn.trim() && !editableZh.trim()) return;
     setIsRefining(true);
     try {
-      const res = await fetch("/api/refine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let refined: { promptZh: string; promptEn: string };
+      if (providerConfig.provider === "local" && !health.supportsServerLocalAI) {
+        refined = await refinePromptsInBrowser({
           promptZh: editableZh,
           promptEn: editableEn,
           instruction,
           direction,
           style,
           providerConfig,
-        }),
-      });
-      const payload = await res.json();
-      if (!res.ok) {
-        if (payload?.code === "NO_API_KEY") {
-          setSettingsOpen(true);
+        });
+      } else {
+        const res = await fetch("/api/refine", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            promptZh: editableZh,
+            promptEn: editableEn,
+            instruction,
+            direction,
+            style,
+            providerConfig,
+          }),
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          if (payload?.code === "NO_API_KEY") {
+            setSettingsOpen(true);
+          }
+          throw new Error(payload?.error || "微调失败");
         }
-        throw new Error(payload?.error || "微调失败");
+        refined = payload;
       }
-      setEditableEn(payload.promptEn);
-      setEditableZh(payload.promptZh);
+      setEditableEn(refined.promptEn);
+      setEditableZh(refined.promptZh);
       showToast(
         "success",
         lang === "zh" ? "中英双语提示词已更新同步" : "Bilingual prompts updated"

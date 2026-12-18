@@ -117,6 +117,7 @@ export interface HealthResponse {
   defaultGeminiModel: string;
   supportedGeminiModels: string[];
   detectedProxy: string | null;
+  supportsServerLocalAI: boolean;
   localModelStatus: "idle" | "loading" | "ready";
   localModelCached: boolean;
 }

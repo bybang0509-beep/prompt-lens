@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.env
+.model-cache
+*.log
+Dockerfile
+.dockerignore
+render.yaml
+railway.json
+scripts
+server/local-vision.ts
+server/ai-service.ts
+server/index.ts
+server/proxy.ts
