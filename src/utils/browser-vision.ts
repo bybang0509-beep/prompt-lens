@@ -16,8 +16,16 @@ import {
 const FLORENCE_MODEL_ID = "onnx-community/Florence-2-base";
 const EN_ZH_MODEL_ID = "Xenova/opus-mt-en-zh";
 const ZH_EN_MODEL_ID = "Xenova/opus-mt-zh-en";
+const TRANSFORMERS_CDN_URL =
+  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.web.js";
 
 type TransformersModule = typeof import("@huggingface/transformers");
+
+async function loadTransformers(): Promise<TransformersModule> {
+  return (await import(
+    /* @vite-ignore */ TRANSFORMERS_CDN_URL
+  )) as TransformersModule;
+}
 type FlorenceProcessor = Awaited<
   ReturnType<TransformersModule["AutoProcessor"]["from_pretrained"]>
 > & {
@@ -105,7 +113,7 @@ async function getBrowserFlorence(
     florencePromise = (async () => {
       try {
         onProgress?.("正在初始化浏览器免费 AI 运行环境...");
-        const tf = await import("@huggingface/transformers");
+        const tf = await loadTransformers();
         tf.env.allowLocalModels = false;
         await resolveRemoteHost(tf.env);
         const device = await detectDevice();
@@ -161,7 +169,7 @@ async function getBrowserEnZhTranslator(
     enZhPromise = (async () => {
       try {
         onProgress?.("正在加载本地中英翻译模型...");
-        const tf = await import("@huggingface/transformers");
+        const tf = await loadTransformers();
         tf.env.allowLocalModels = false;
         await resolveRemoteHost(tf.env);
         const pipe = await tf.pipeline("translation", EN_ZH_MODEL_ID, {
@@ -184,7 +192,7 @@ async function getBrowserZhEnTranslator(): Promise<
   if (!zhEnPromise) {
     zhEnPromise = (async () => {
       try {
-        const tf = await import("@huggingface/transformers");
+        const tf = await loadTransformers();
         tf.env.allowLocalModels = false;
         await resolveRemoteHost(tf.env);
         const pipe = await tf.pipeline("translation", ZH_EN_MODEL_ID, {
